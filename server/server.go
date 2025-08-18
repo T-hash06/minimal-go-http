@@ -4,7 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"mime"
 	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -70,13 +75,64 @@ func handleConnection(conn net.Conn) {
 	request := reqBuf.String()
 
 	parsed := parseRequest(request)
-	fmt.Printf("[DEBUG] Parsed request: %+v\n", parsed)
 
-	_, err := conn.Write(buildResponse("Hello world"))
+	reqPath := parsed.Path
+	if reqPath == "" {
+		reqPath = "/"
+	}
 
+	resp := servePublicFile(reqPath)
+
+	_, err := conn.Write(resp)
 	if err != nil {
 		fmt.Println("[ERROR] Error writing to output connection buffer: ", err)
 	}
+}
+
+func servePublicFile(requestPath string) []byte {
+
+	if requestPath == "/" || requestPath == "" {
+		requestPath = "/index.html"
+	}
+
+	cleanPath := filepath.Clean(requestPath)
+	cleanPath = strings.TrimPrefix(cleanPath, "/")
+
+	publicDir := "public"
+	fullPath := filepath.Join(publicDir, cleanPath)
+
+	absPublic, err := filepath.Abs(publicDir)
+	if err != nil {
+		return buildResponse(500, "Internal Server Error", map[string]string{"Content-Type": "text/plain; charset=utf-8"}, []byte("500 Internal Server Error"))
+	}
+	absFull, err := filepath.Abs(fullPath)
+	if err != nil {
+		return buildResponse(404, "Not Found", map[string]string{"Content-Type": "text/plain; charset=utf-8"}, []byte("404 Not Found"))
+	}
+	if !strings.HasPrefix(absFull, absPublic) {
+		return buildResponse(403, "Forbidden", map[string]string{"Content-Type": "text/plain; charset=utf-8"}, []byte("403 Forbidden"))
+	}
+
+	info, err := os.Stat(fullPath)
+	if err != nil || info.IsDir() {
+		return buildResponse(404, "Not Found", map[string]string{"Content-Type": "text/plain; charset=utf-8"}, []byte("404 Not Found"))
+	}
+
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return buildResponse(500, "Internal Server Error", map[string]string{"Content-Type": "text/plain; charset=utf-8"}, []byte("500 Internal Server Error"))
+	}
+
+	fileType := mime.TypeByExtension(filepath.Ext(fullPath))
+	if fileType == "" {
+		fileType = http.DetectContentType(data)
+	}
+
+	headers := map[string]string{
+		"Content-Type": fileType,
+	}
+
+	return buildResponse(200, "OK", headers, data)
 }
 
 func parseRequest(request string) HttpRequest {
@@ -130,20 +186,35 @@ func parseRequestLine(requestLine string) (string, string) {
 
 	method := parts[0]
 	path := parts[1]
-	for _, m := range allowedMethods {
-		if method == m {
-			return method, path
-		}
+	if slices.Contains(allowedMethods, method) {
+		return method, path
 	}
 	return "", ""
 }
 
-func buildResponse(message string) []byte {
-	response := ""
-	response += "HTTP/1.1 200 OK\r\n"
-	response += "Content-Type: text/plain; charset=utf-8\r\n"
-	response += fmt.Sprintf("Content-Length: %d\r\n", len(message))
-	response += "\r\n"
-	response += message
-	return []byte(response)
+func buildResponse(statusCode int, statusText string, headers map[string]string, body []byte) []byte {
+	var buffer bytes.Buffer
+
+	buffer.WriteString(fmt.Sprintf("HTTP/1.1 %d %s\r\n", statusCode, statusText))
+
+	if headers == nil {
+		headers = make(map[string]string)
+	}
+
+	if _, ok := headers["Content-Length"]; !ok {
+		headers["Content-Length"] = fmt.Sprintf("%d", len(body))
+	}
+
+	if _, ok := headers["Content-Type"]; !ok {
+		headers["Content-Type"] = "application/octet-stream"
+	}
+
+	for headerKey, headerValue := range headers {
+		buffer.WriteString(fmt.Sprintf("%s: %s\r\n", headerKey, headerValue))
+	}
+
+	buffer.WriteString("\r\n")
+	buffer.Write(body)
+
+	return buffer.Bytes()
 }
