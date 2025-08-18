@@ -31,6 +31,7 @@ func main() {
 	}
 
 	defer listener.Close()
+
 	logger.Infof("Server is listening on port %s - http://localhost:%s", PORT, PORT)
 
 	for {
@@ -42,7 +43,16 @@ func main() {
 		logger.Debugf("Accepted connection from %s", conn.RemoteAddr())
 
 		handleConnection(conn)
+
 	}
+}
+
+func init() {
+	RegisterEndpoint("GET", "/api/ping", func(req HttpRequest) []byte {
+		body := []byte("Pong\n")
+		headers := map[string]string{"Content-Type": "text/plain; charset=utf-8"}
+		return buildResponse(200, "OK", headers, body)
+	})
 }
 
 func handleConnection(conn net.Conn) {
@@ -75,6 +85,15 @@ func handleConnection(conn net.Conn) {
 	request := reqBuf.String()
 
 	parsed := parseRequest(request)
+
+	// Try endpoint dispatch first
+	if resp, ok := HandleEndpoint(parsed); ok {
+		_, err := conn.Write(resp)
+		if err != nil {
+			logger.Errorf("Error writing endpoint response: %v", err)
+		}
+		return
+	}
 
 	reqPath := parsed.Path
 	if reqPath == "" {
