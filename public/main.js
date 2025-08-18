@@ -1,8 +1,15 @@
 (function () {
-    let contacts = [
-        { id: cryptoRandomId(), name: 'Ada Lovelace', phone: '+44 1234 567890', email: 'ada@analytical.engine', tag: 'Historia' },
-        { id: cryptoRandomId(), name: 'Alan Turing', phone: '+44 020 1234 5678', email: 'alan@bletchley.gov', tag: 'Trabajo' },
-    ];
+    // contacts are loaded from the server
+    let contacts = [];
+
+    // small helper to call our API
+    async function api(path, opts) {
+        const res = await fetch(path, opts);
+        const text = await res.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch (e) { json = null; }
+        return { res, text, json };
+    }
 
     const els = {
         form: document.getElementById('contact-form'),
@@ -15,36 +22,64 @@
         search: document.getElementById('search'),
     };
 
-    render();
+    // load contacts from server and then render
+    loadContacts();
 
-    els.form.addEventListener('submit', (e) => {
+    async function loadContacts() {
+        try {
+            const { res, json } = await api('/api/contacts');
+            if (res.ok && Array.isArray(json)) {
+                contacts = json.map((o) => ({
+                    id: o.Id || o.id || cryptoRandomId(),
+                    name: o.Name || o.name || '',
+                    phone: o.Phone || o.phone || '',
+                    email: o.Email || o.email || '',
+                    tag: o.Tag || '',
+                }));
+            } else {
+                contacts = [];
+            }
+        } catch (e) {
+            contacts = [];
+        }
+        render();
+    }
+
+    els.form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const data = getFormData();
         if (!data.name.trim()) return;
-        contacts.unshift({ id: cryptoRandomId(), ...data });
-        els.form.reset();
-        render();
+
+        // send to server
+        const payload = { name: data.name, phone: data.phone, email: data.email, tag: data.tag };
+        const { res, json } = await api('/api/contacts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        if (res.ok) {
+            // push to local list and re-render
+            contacts.unshift({ id: json.Id || json.id || cryptoRandomId(), name: json.Name || json.name, phone: json.Phone || json.phone, email: json.Email || json.email, tag: json.Label || json.label || json.tag || '' });
+            els.form.reset();
+            render();
+        } else {
+            // fallback: add locally
+            contacts.unshift({ id: cryptoRandomId(), ...data });
+            els.form.reset();
+            render();
+        }
     });
 
     els.search.addEventListener('input', () => render());
 
-    els.tbody.addEventListener('click', (e) => {
+    els.tbody.addEventListener('click', async (e) => {
         const btn = e.target.closest('button[data-action]');
         if (!btn) return;
         const id = btn.getAttribute('data-id');
         const action = btn.getAttribute('data-action');
         if (action === 'delete') {
-            contacts = contacts.filter((c) => c.id !== id);
-            render();
-        } else if (action === 'edit') {
-            const c = contacts.find((x) => x.id === id);
-            if (!c) return;
-            els.name.value = c.name || '';
-            els.phone.value = c.phone || '';
-            els.email.value = c.email || '';
-            els.tag.value = c.tag || '';
-            contacts = contacts.filter((x) => x.id !== id);
-            render();
+            // call server to delete
+            const { res } = await api(`/api/contacts?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+            if (res.ok || res.status === 204) {
+                contacts = contacts.filter((c) => c.id !== id);
+                render();
+            }
         }
     });
 
@@ -81,10 +116,9 @@
 			<td>${escapeHtml(c.phone || '')}</td>
 			<td>${escapeHtml(c.email || '')}</td>
 			<td>${c.tag ? `<span class="chip">${escapeHtml(c.tag)}</span>` : ''}</td>
-			<td class="actions col-actions">
-				<button class="btn" data-action="edit" data-id="${c.id}">Editar</button>
-				<button class="btn" data-action="delete" data-id="${c.id}">Eliminar</button>
-			</td>
+            <td class="actions col-actions">
+                <button class="btn" data-action="delete" data-id="${c.id}">Eliminar</button>
+            </td>
 		`;
         return tr;
     }

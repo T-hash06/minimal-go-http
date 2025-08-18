@@ -39,6 +39,10 @@ body {
 }
 
 main.container {
+    /* fixed width for main content */
+    width: 960px;
+    max-width: 960px;
+    margin: 24px auto 0;
     padding: 24px 0;
     /* allow main to take remaining space so footer stays at the bottom */
     flex: 1 0 auto;

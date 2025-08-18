@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,10 +17,11 @@ import (
 )
 
 type HttpRequest struct {
-	Method  string
-	Path    string
-	Headers map[string]string
-	Body    string
+	Method   string
+	Path     string
+	RawQuery string
+	Headers  map[string]string
+	Body     string
 }
 
 func main() {
@@ -57,9 +60,54 @@ func init() {
 
 	RegisterEndpoint("GET", "/api/contacts", func(req HttpRequest) []byte {
 		contacts := GetContacts()
-		body := []byte(fmt.Sprintf("%+v\n", contacts))
+		data, err := json.Marshal(contacts)
+		if err != nil {
+			return buildResponse(500, "Internal Server Error", map[string]string{"Content-Type": "text/plain; charset=utf-8"}, []byte("500 Internal Server Error"))
+		}
 		headers := map[string]string{"Content-Type": "application/json; charset=utf-8"}
-		return buildResponse(200, "OK", headers, body)
+		return buildResponse(200, "OK", headers, data)
+	})
+
+	RegisterEndpoint("POST", "/api/contacts", func(req HttpRequest) []byte {
+		// accept JSON body with fields matching Contact (Name, Phone, Email, Tag)
+		var newContact Contact
+		if err := json.Unmarshal([]byte(req.Body), &newContact); err != nil {
+			// try to accept payload that uses `tag` instead of `Label`
+			var alt map[string]string
+			if err2 := json.Unmarshal([]byte(req.Body), &alt); err2 == nil {
+				newContact.Name = alt["name"]
+				newContact.Phone = alt["phone"]
+				newContact.Email = alt["email"]
+				newContact.Tag = alt["tag"]
+			} else {
+				return buildResponse(400, "Bad Request", map[string]string{"Content-Type": "text/plain; charset=utf-8"}, []byte("400 Bad Request"))
+			}
+		}
+
+		// generate a simple id if not present
+		if newContact.Id == "" {
+			newContact.Id = fmt.Sprintf("id-%d", time.Now().UnixNano())
+		}
+
+		AddContact(newContact)
+
+		data, _ := json.Marshal(newContact)
+		headers := map[string]string{"Content-Type": "application/json; charset=utf-8"}
+		return buildResponse(201, "Created", headers, data)
+	})
+
+	RegisterEndpoint("DELETE", "/api/contacts", func(req HttpRequest) []byte {
+		// parse query string for id
+		id := ""
+		if req.RawQuery != "" {
+			vals, _ := url.ParseQuery(req.RawQuery)
+			id = vals.Get("id")
+		}
+		if id == "" {
+			return buildResponse(400, "Bad Request", map[string]string{"Content-Type": "text/plain; charset=utf-8"}, []byte("400 Bad Request: missing id"))
+		}
+		DeleteContact(id)
+		return buildResponse(204, "No Content", map[string]string{"Content-Type": "text/plain; charset=utf-8"}, []byte(""))
 	})
 }
 
@@ -174,9 +222,10 @@ func parseRequest(request string) HttpRequest {
 	}
 
 	requestLine := lines[0]
-	method, path := parseRequestLine(requestLine)
+	method, path, rawQuery := parseRequestLine(requestLine)
 	parsedRequest.Method = method
 	parsedRequest.Path = path
+	parsedRequest.RawQuery = rawQuery
 
 	i := 1
 	for ; i < len(lines); i++ {
@@ -202,21 +251,27 @@ func parseRequest(request string) HttpRequest {
 	return parsedRequest
 }
 
-func parseRequestLine(requestLine string) (string, string) {
+func parseRequestLine(requestLine string) (string, string, string) {
 	allowedMethods := []string{"GET", "POST", "PUT", "DELETE"}
 
 	parts := strings.Split(requestLine, " ")
 
 	if len(parts) < 2 {
-		return "", ""
+		return "", "", ""
 	}
 
 	method := parts[0]
-	path := parts[1]
-	if slices.Contains(allowedMethods, method) {
-		return method, path
+	rawPath := parts[1]
+	path := rawPath
+	rawQuery := ""
+	if idx := strings.Index(rawPath, "?"); idx != -1 {
+		path = rawPath[:idx]
+		rawQuery = rawPath[idx+1:]
 	}
-	return "", ""
+	if slices.Contains(allowedMethods, method) {
+		return method, path, rawQuery
+	}
+	return "", "", ""
 }
 
 func buildResponse(statusCode int, statusText string, headers map[string]string, body []byte) []byte {
