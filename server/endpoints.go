@@ -6,6 +6,10 @@ type EndpointHandler func(req HttpRequest) []byte
 
 var endpoints = map[string]map[string]EndpointHandler{}
 
+func init() {
+	logger.Infof("Initializing endpoints")
+}
+
 func RegisterEndpoint(rawMethod, path string, handler EndpointHandler) {
 	if rawMethod == "" || path == "" || handler == nil {
 		return

@@ -10,6 +10,10 @@ type Contact struct {
 
 var contacts []Contact = []Contact{}
 
+func init() {
+	logger.Infof("Initializing contacts database")
+}
+
 func AddContact(contact Contact) {
 	contacts = append(contacts, contact)
 }
