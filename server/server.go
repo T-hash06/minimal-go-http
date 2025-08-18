@@ -48,9 +48,17 @@ func main() {
 }
 
 func init() {
+
 	RegisterEndpoint("GET", "/api/ping", func(req HttpRequest) []byte {
 		body := []byte("Pong\n")
 		headers := map[string]string{"Content-Type": "text/plain; charset=utf-8"}
+		return buildResponse(200, "OK", headers, body)
+	})
+
+	RegisterEndpoint("GET", "/api/contacts", func(req HttpRequest) []byte {
+		contacts := GetContacts()
+		body := []byte(fmt.Sprintf("%+v\n", contacts))
+		headers := map[string]string{"Content-Type": "application/json; charset=utf-8"}
 		return buildResponse(200, "OK", headers, body)
 	})
 }
