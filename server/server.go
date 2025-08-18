@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
@@ -21,25 +22,77 @@ type HttpRequest struct {
 	Body    string
 }
 
+// Small leveled logger used by the server. It's intentionally minimal and
+// dependency-free so it's easy to read and modify for the lab.
+type LogLevel int
+
+const (
+	DEBUG LogLevel = iota
+	INFO
+	ERROR
+)
+
+type Logger struct {
+	level LogLevel
+	dbg   *log.Logger
+	inf   *log.Logger
+	err   *log.Logger
+}
+
+func NewLogger(level LogLevel) *Logger {
+	flags := log.LstdFlags | log.Lmicroseconds
+	return &Logger{
+		level: level,
+		dbg:   log.New(os.Stdout, "[DEBUG] ", flags),
+		inf:   log.New(os.Stdout, "[INFO]  ", flags),
+		err:   log.New(os.Stderr, "[ERROR] ", flags),
+	}
+}
+
+func (l *Logger) Debugf(format string, v ...interface{}) {
+	if l.level <= DEBUG {
+		l.dbg.Printf(format, v...)
+	}
+}
+
+func (l *Logger) Infof(format string, v ...interface{}) {
+	if l.level <= INFO {
+		l.inf.Printf(format, v...)
+	}
+}
+
+func (l *Logger) Errorf(format string, v ...interface{}) {
+	if l.level <= ERROR {
+		l.err.Printf(format, v...)
+	}
+}
+
+func (l *Logger) Fatalf(format string, v ...interface{}) {
+	l.err.Fatalf(format, v...)
+}
+
+// package-level logger (change level here if desired)
+var logger = NewLogger(DEBUG)
+
 func main() {
 	PORT := "8080"
 	listener, err := net.Listen("tcp", ":"+PORT)
 
 	if err != nil {
-		fmt.Println("Error starting server:", err)
+		logger.Errorf("Error starting server: %v", err)
 		return
 	}
 
 	defer listener.Close()
-	fmt.Printf("[DEBUG] Server is listening on port %s - http://localhost:%s\n\n", PORT, PORT)
+	logger.Infof("Server is listening on port %s - http://localhost:%s", PORT, PORT)
 
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			fmt.Println("[ERROR] Error accepting the connection: ", err)
+			logger.Errorf("Error accepting the connection: %v", err)
 		}
 
-		fmt.Printf("[DEBUG] Accepted connection from %s\n\n", conn.RemoteAddr())
+		logger.Debugf("Accepted connection from %s", conn.RemoteAddr())
 
 		handleConnection(conn)
 	}
@@ -66,7 +119,7 @@ func handleConnection(conn net.Conn) {
 			if err == io.EOF {
 				break
 			}
-			fmt.Println("[ERROR] Error reading from connection: ", err)
+			logger.Errorf("Error reading from connection: %v", err)
 			break
 		}
 
@@ -85,7 +138,7 @@ func handleConnection(conn net.Conn) {
 
 	_, err := conn.Write(resp)
 	if err != nil {
-		fmt.Println("[ERROR] Error writing to output connection buffer: ", err)
+		logger.Errorf("Error writing to output connection buffer: %v", err)
 	}
 }
 
